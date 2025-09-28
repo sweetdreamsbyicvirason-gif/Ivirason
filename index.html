@@ -1,0 +1,1144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sweet Dreams by Ivirason - Business Tracker</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use Inter font -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #fcf9fa; /* Very very light pink/off-white */
+        }
+        /* Custom Theme Colors */
+        .pink-primary { background-color: #FFC0CB; } /* Baby Pink */
+        .pink-text { color: #D47D9B; } /* Darker Pink for text */
+        .blue-accent { background-color: #ADD8E6; } /* Soft Blue Accent */
+        .blue-dark-text { color: #4169E1; } /* Royal Blue for contrast */
+        .bear-brown { color: #A0522D; } /* Sienna/Brown for bear details */
+        .pink-bear { color: #FF69B4; } /* Hot Pink for cuter bear details */
+        .bg-bear-light { background-color: #fdf5f0; } /* Creamy background for inputs */
+        
+        /* Button Styling */
+        .btn-primary { 
+            background-color: #4169E1; 
+            color: white; 
+            transition: transform 0.2s, box-shadow 0.2s; 
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.06);
+        }
+        .btn-primary:hover { 
+            background-color: #6495ED; 
+            transform: translateY(-1px);
+        }
+        
+        .btn-secondary { 
+            background-color: #FFC0CB; 
+            color: #4169E1; 
+            border: 2px solid #4169E1; 
+            transition: transform 0.2s, box-shadow 0.2s; 
+        }
+        .btn-secondary:hover { 
+            background-color: #ff91a5; 
+            transform: translateY(-1px);
+        }
+
+        .card-header {
+            border-bottom: 2px solid #FFC0CB;
+            padding-bottom: 0.5rem;
+            margin-bottom: 1rem;
+        }
+        .input-style {
+            background-color: #fdf5f0; /* Creamy color */
+            border: 2px solid #ADD8E6;
+            padding: 0.75rem;
+            border-radius: 0.5rem;
+            box-shadow: inset 0 1px 2px rgba(0,0,0,0.05);
+        }
+    </style>
+    <!-- Firebase Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, query, orderBy, serverTimestamp, runTransaction, addDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global Firebase Variables - REQUIRED for Canvas environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'sweet-dreams-default';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        setLogLevel('Debug');
+        let app, db, auth, currentUserId;
+
+        // --- CONSTANTS ---
+        const DAILY_RECORDS_COLLECTION = `artifacts/${appId}/public/data/daily_records`;
+        const INVENTORY_DOC_PATH = `artifacts/${appId}/public/data/inventory/current_stock`;
+        const LABOR_PAYMENTS_COLLECTION = `artifacts/${appId}/public/data/labor_payments`;
+        const ORDER_TRACKER_COLLECTION = `artifacts/${appId}/public/data/order_tracker`; 
+
+        const OWNER_SHARES = [
+            { name: "Videan", share: 0.40 }, 
+            { name: "Jason", share: 0.30 }, 
+            { name: "Ivy", share: 0.20 },   
+            { name: "Rei", share: 0.10 }    
+        ];
+        const SELLING_PRICE = 220.00;
+        const FOAM_COST = 127.79;
+        const TAILOR_RATE = 17.00; // P17 per tailored cover
+        const PROCESSOR_RATE = 15.00; // P15 per cut (UPDATED)
+
+        // --- UTILITY FUNCTIONS ---
+
+        /**
+         * Formats a number as Philippine Peso (PHP).
+         * @param {number} amount
+         * @returns {string} Formatted currency string
+         */
+        const formatPHP = (amount) => {
+            return new Intl.NumberFormat('en-PH', {
+                style: 'currency',
+                currency: 'PHP',
+                minimumFractionDigits: 2,
+            }).format(amount);
+        };
+        
+        // Function to get today's date in YYYY-MM-DD format
+        const getTodayDate = () => {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+        
+        // --- FIREBASE INITIALIZATION & AUTH ---
+
+        const initFirebase = async () => {
+            try {
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // Set default date for daily entry form
+                document.getElementById('date').value = getTodayDate();
+                
+                // Set default date for new order entry form
+                const defaultOrderDate = '2025-10-05'; 
+                document.getElementById('orderDueDate').value = defaultOrderDate;
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        currentUserId = user.uid;
+                        document.getElementById('user-info').textContent = `User ID: ${currentUserId}`;
+                        setupListeners();
+                    } else {
+                        document.getElementById('user-info').textContent = `User ID: Not Signed In`;
+                    }
+                });
+
+            } catch (error) {
+                console.error("Firebase initialization or authentication failed:", error);
+            }
+        };
+
+        // --- DATA LISTENERS ---
+
+        const setupListeners = () => {
+            // 1. Inventory Listener
+            onSnapshot(doc(db, INVENTORY_DOC_PATH), (docSnap) => {
+                const inventory = docSnap.exists() ? docSnap.data() : {
+                    totalCoversInStock: 0,
+                    stockFoam: 0,
+                    stockFinishedProducts: 0,
+                    coverDesigns: {} // NEW structure for detailed covers
+                };
+                renderInventory(inventory);
+            }, (error) => console.error("Error fetching inventory:", error));
+
+            // 2. Daily Records Listener
+            const recordsQuery = query(collection(db, DAILY_RECORDS_COLLECTION), orderBy('timestamp', 'desc'));
+            onSnapshot(recordsQuery, (snapshot) => {
+                const records = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                
+                // 3. Labor Payments Listener (nested for combined dashboard rendering)
+                const paymentsQuery = query(collection(db, LABOR_PAYMENTS_COLLECTION), orderBy('timestamp', 'desc'));
+                onSnapshot(paymentsQuery, (paymentSnapshot) => {
+                    const payments = paymentSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    renderDashboard(records, payments);
+                    renderRecordsHistory(records);
+                    renderPaymentsHistory(payments);
+                }, (error) => console.error("Error fetching payments:", error));
+
+            }, (error) => console.error("Error fetching daily records:", error));
+            
+            // 4. Order Tracker Listener
+            const ordersQuery = query(collection(db, ORDER_TRACKER_COLLECTION), orderBy('dueDate', 'asc'));
+            onSnapshot(ordersQuery, (snapshot) => {
+                const orders = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                renderOrders(orders);
+            }, (error) => console.error("Error fetching orders:", error));
+        };
+
+        // --- UI RENDERING ---
+
+        const renderInventory = (inventory) => {
+            const coversTotal = inventory.totalCoversInStock || 0;
+            
+            document.getElementById('stock-covers').textContent = coversTotal;
+            document.getElementById('stock-foam').textContent = inventory.stockFoam || 0;
+            document.getElementById('stock-products').textContent = inventory.stockFinishedProducts || 0;
+            
+            // Render detailed covers
+            const designs = inventory.coverDesigns || {};
+            const designsContainer = document.getElementById('cover-designs-detail');
+            designsContainer.innerHTML = '';
+            
+            const designKeys = Object.keys(designs).sort();
+
+            if (designKeys.length === 0) {
+                 designsContainer.innerHTML = `<p class="text-sm text-gray-500 italic">No specific designs tracked yet. Use 'Manage Designs' to add some!</p>`;
+            } else {
+                designKeys.forEach(key => {
+                    const quantity = designs[key];
+                    const designEl = document.createElement('div');
+                    designEl.className = 'flex justify-between items-center text-sm bg-white/50 p-2 rounded-lg';
+                    designEl.innerHTML = `
+                        <span class="text-gray-700">${key}:</span>
+                        <span class="font-bold blue-dark-text">${quantity}</span>
+                    `;
+                    designsContainer.appendChild(designEl);
+                });
+            }
+        };
+
+        const renderOrders = (orders) => {
+            const ordersBody = document.getElementById('orders-body');
+            ordersBody.innerHTML = '';
+            let totalPendingDemand = 0;
+
+            if (orders.length === 0) {
+                ordersBody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-gray-500">No sweet orders currently logged.</td></tr>';
+                document.getElementById('total-pending-demand').textContent = '0';
+                return;
+            }
+
+            orders.forEach(order => {
+                const isPending = order.status === 'Pending';
+                if (isPending) {
+                    totalPendingDemand += order.quantity;
+                }
+                const dueDate = new Date(order.dueDate).toLocaleDateString();
+                
+                const row = ordersBody.insertRow();
+                row.className = `border-b border-blue-100 hover:bg-pink-50 text-gray-700 ${isPending ? 'bg-red-50/50' : 'bg-green-50/50'}`;
+                
+                let statusClass = isPending ? 'text-red-500 font-semibold' : 'text-green-600';
+                let actionButton = isPending 
+                    ? `<button onclick="window.handleCompleteOrder('${order.id}')" class="btn-primary text-xs px-2 py-1 rounded-full shadow-sm">Complete</button>`
+                    : `<span class="text-xs text-green-600 font-medium">✨ Done</span>`;
+
+                row.innerHTML = `
+                    <td class="p-2">${order.clientName}</td>
+                    <td class="p-2 text-center">${order.quantity}</td>
+                    <td class="p-2 text-center">${dueDate}</td>
+                    <td class="p-2 text-center"><span class="${statusClass}">${order.status}</span></td>
+                    <td class="p-2 text-center">${actionButton}</td>
+                `;
+            });
+            
+            document.getElementById('total-pending-demand').textContent = totalPendingDemand;
+        };
+
+        const renderPaymentsHistory = (payments) => {
+            const paymentsBody = document.getElementById('payments-body');
+            paymentsBody.innerHTML = '';
+
+            if (payments.length === 0) {
+                paymentsBody.innerHTML = '<tr><td colspan="3" class="text-center py-4 text-gray-500">No payments logged yet.</td></tr>';
+                return;
+            }
+
+            payments.forEach(payment => {
+                const date = new Date(payment.timestamp.seconds * 1000).toLocaleDateString();
+                const row = paymentsBody.insertRow();
+                row.className = 'border-b border-blue-100 hover:bg-blue-50 text-gray-700';
+                row.innerHTML = `
+                    <td class="p-2">${date}</td>
+                    <td class="p-2 text-right font-medium text-green-600">${formatPHP(payment.amount)}</td>
+                    <td class="p-2 text-left text-sm text-gray-500">${payment.recipient || 'N/A'}: ${payment.notes || 'N/A'}</td>
+                `;
+            });
+        };
+
+        const renderDashboard = (records, payments) => {
+            // 1. Calculate labor and financial totals from records
+            let totalRevenue = 0;
+            let totalMaterialCost = 0;
+            let totalTailorUnits = 0;
+            let totalProcessorUnits = 0;
+
+            records.forEach(record => {
+                totalTailorUnits += record.tailoredCovers || 0;
+                totalProcessorUnits += record.processorCuts || 0;
+                totalRevenue += (record.productsSold || 0) * SELLING_PRICE;
+                totalMaterialCost += (record.productsSold || 0) * FOAM_COST;
+            });
+
+            // Calculate Separate Labor Liabilities using NEW rates
+            const totalTailorLiability = totalTailorUnits * TAILOR_RATE;
+            const totalProcessorLiability = totalProcessorUnits * PROCESSOR_RATE; 
+            const totalLaborCostIncurred = totalTailorLiability + totalProcessorLiability;
+
+            // NEW: Calculate individual labor paid
+            let totalTailorPaid = payments
+                .filter(p => p.recipient === 'Tailor')
+                .reduce((sum, payment) => sum + payment.amount, 0);
+            
+            let totalProcessorPaid = payments
+                .filter(p => p.recipient === 'Processor')
+                .reduce((sum, payment) => sum + payment.amount, 0);
+                
+            let totalGeneralPaid = payments
+                .filter(p => p.recipient === 'General')
+                .reduce((sum, payment) => sum + payment.amount, 0);
+
+            // Apportion general payment proportionally based on liability ratio
+            const generalRatio = totalLaborCostIncurred > 0 
+                ? {
+                    tailor: totalTailorLiability / totalLaborCostIncurred,
+                    processor: totalProcessorLiability / totalLaborCostIncurred
+                  }
+                : { tailor: 0.5, processor: 0.5 }; // Default to 50/50 if no liability yet
+
+            totalTailorPaid += totalGeneralPaid * generalRatio.tailor;
+            totalProcessorPaid += totalGeneralPaid * generalRatio.processor;
+
+
+            let totalLaborPaid = payments.reduce((sum, payment) => sum + payment.amount, 0); // Keep this for overall total
+
+            // 2. Financial Summary
+            const grossProfit = totalRevenue - totalMaterialCost;
+            
+            // NEW: Individual Outstanding Liability
+            const tailorOutstanding = totalTailorLiability - totalTailorPaid;
+            const processorOutstanding = totalProcessorLiability - totalProcessorPaid;
+            
+            const outstandingLiability = totalLaborCostIncurred - totalLaborPaid; 
+            const netProfit = grossProfit - totalLaborCostIncurred;
+
+
+            // 3. Update Salary Tracker UI
+            document.getElementById('tailor-incurred').textContent = formatPHP(totalTailorLiability);
+            document.getElementById('tailor-paid').textContent = formatPHP(totalTailorPaid);
+            document.getElementById('tailor-outstanding').textContent = formatPHP(tailorOutstanding);
+            document.getElementById('tailor-outstanding').className = `text-lg font-extrabold mt-2 ${tailorOutstanding > 0 ? 'text-red-700' : 'text-green-600'}`;
+            
+            document.getElementById('processor-incurred').textContent = formatPHP(totalProcessorLiability);
+            document.getElementById('processor-paid').textContent = formatPHP(totalProcessorPaid);
+            document.getElementById('processor-outstanding').textContent = formatPHP(processorOutstanding);
+            document.getElementById('processor-outstanding').className = `text-lg font-extrabold mt-2 ${processorOutstanding > 0 ? 'text-red-700' : 'text-green-600'}`;
+            
+            // This is the total outstanding labor amount
+            document.getElementById('labor-outstanding').textContent = formatPHP(outstandingLiability);
+            document.getElementById('labor-outstanding').className = `text-4xl font-extrabold ${outstandingLiability > 0 ? 'text-red-500' : 'text-green-600'}`;
+
+
+            // 4. Update Profit UI
+            document.getElementById('total-revenue').textContent = formatPHP(totalRevenue);
+            document.getElementById('total-cogs').textContent = formatPHP(totalMaterialCost);
+            document.getElementById('net-profit').textContent = formatPHP(netProfit);
+
+            // 5. Update Owner Shares UI
+            const sharesContainer = document.getElementById('owner-shares');
+            sharesContainer.innerHTML = '';
+            OWNER_SHARES.forEach(owner => {
+                const shareAmount = netProfit * owner.share;
+                const shareEl = document.createElement('p');
+                shareEl.className = 'flex justify-between items-center text-lg font-semibold border-b border-pink-100 p-2';
+                shareEl.innerHTML = `
+                    <span>${owner.name} (${(owner.share * 100).toFixed(0)}%):</span>
+                    <span class="blue-dark-text font-extrabold">${formatPHP(shareAmount)}</span>
+                `;
+                sharesContainer.appendChild(shareEl);
+            });
+        };
+
+        // --- NEW FUNCTION: Load Record Data into Form for Editing ---
+        const loadRecordForEdit = (data) => {
+            document.getElementById('date').value = data.date;
+            document.getElementById('tailoredCovers').value = data.tailoredCovers;
+            document.getElementById('processorCuts').value = data.processorCuts;
+            document.getElementById('completedMattresses').value = data.completedMattresses;
+            document.getElementById('productsSold').value = data.productsSold;
+            
+            // Provide feedback to the user
+            document.getElementById('status-message-daily').textContent = `✏️ Loaded record for ${data.date}. Edit details above and click 'Log Daily Sweetness' to update.`;
+            document.getElementById('status-message-daily').classList.remove('hidden', 'text-green-600', 'text-red-600');
+            document.getElementById('status-message-daily').classList.add('text-pink-text', 'font-bold');
+            
+            // Scroll to the edit form for better UX
+            document.getElementById('daily-entry-form').scrollIntoView({ behavior: 'smooth' });
+        };
+        // Expose function globally
+        window.loadRecordForEdit = loadRecordForEdit;
+
+
+        const renderRecordsHistory = (records) => {
+            const historyBody = document.getElementById('history-body');
+            historyBody.innerHTML = '';
+
+            if (records.length === 0) {
+                historyBody.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-gray-500">No daily production records yet.</td></tr>';
+                return;
+            }
+
+            records.forEach(record => {
+                const date = record.date || (record.timestamp ? new Date(record.timestamp.seconds * 1000).toLocaleDateString() : 'N/A');
+                const tailorLabor = (record.tailoredCovers || 0) * TAILOR_RATE;
+                const processorLabor = (record.processorCuts || 0) * PROCESSOR_RATE;
+                const totalLaborIncurred = tailorLabor + processorLabor;
+                const revenue = (record.productsSold || 0) * SELLING_PRICE;
+                
+                // Data object to pass to the edit function (must be JSON stringify-safe)
+                const editableData = {
+                    date: record.date,
+                    tailoredCovers: record.tailoredCovers || 0,
+                    processorCuts: record.processorCuts || 0,
+                    completedMattresses: record.completedMattresses || 0,
+                    productsSold: record.productsSold || 0
+                };
+                
+                const row = historyBody.insertRow();
+                row.className = 'border-b border-blue-100 hover:bg-blue-50 text-gray-700';
+                row.innerHTML = `
+                    <td class="p-2">${date}</td>
+                    <td class="p-2 text-center">${record.tailoredCovers || 0}</td>
+                    <td class="p-2 text-center">${record.processorCuts || 0}</td>
+                    <td class="p-2 text-center">${record.completedMattresses || 0}</td>
+                    <td class="p-2 text-center">${record.productsSold || 0}</td>
+                    <td class="p-2 text-right font-medium">${formatPHP(revenue)}</td>
+                    <td class="p-2 text-right">${formatPHP(totalLaborIncurred)}</td>
+                    <td class="p-2 text-center">
+                        <button onclick='window.loadRecordForEdit(${JSON.stringify(editableData)})' class="text-xs bg-blue-accent text-gray-800 px-3 py-1 rounded-full hover:bg-blue-300 transition">
+                            Edit 📝
+                        </button>
+                    </td>
+                `;
+            });
+        };
+
+        // --- DATA SUBMISSION LOGIC ---
+
+        const handleDailyEntry = async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            const date = form.date.value;
+            const tailoredCovers = parseInt(form.tailoredCovers.value || 0);
+            const processorCuts = parseInt(form.processorCuts.value || 0); 
+            const completedMattresses = parseInt(form.completedMattresses.value || 0); 
+            const productsSold = parseInt(form.productsSold.value || 0);
+
+            if (!date || (tailoredCovers === 0 && processorCuts === 0 && completedMattresses === 0 && productsSold === 0)) {
+                document.getElementById('status-message-daily').textContent = "🐻 Please select a date and enter at least one non-zero value.";
+                document.getElementById('status-message-daily').classList.remove('hidden', 'text-green-600', 'text-pink-text');
+                document.getElementById('status-message-daily').classList.add('text-red-600');
+                return;
+            } else {
+                document.getElementById('status-message-daily').classList.add('hidden');
+            }
+
+            const loadingEl = document.getElementById('loading-entry');
+            loadingEl.classList.remove('hidden');
+
+            try {
+                await runTransaction(db, async (transaction) => {
+                    const inventoryRef = doc(db, INVENTORY_DOC_PATH);
+                    const inventoryDoc = await transaction.get(inventoryRef);
+
+                    const current = inventoryDoc.exists() ? inventoryDoc.data() : {
+                        totalCoversInStock: 0,
+                        stockFoam: 0,
+                        stockFinishedProducts: 0,
+                        coverDesigns: {}
+                    };
+
+                    // Inventory Logic (only updates TOTAL stock, detailed inventory is handled separately)
+                    
+                    // To correctly calculate the *net change* to inventory, we need the old values if this is an edit.
+                    const dailyRef = doc(collection(db, DAILY_RECORDS_COLLECTION), date);
+                    const oldRecord = await transaction.get(dailyRef);
+                    
+                    let oldTailoredCovers = oldRecord.exists() ? oldRecord.data().tailoredCovers || 0 : 0;
+                    let oldProcessorCuts = oldRecord.exists() ? oldRecord.data().processorCuts || 0 : 0;
+                    let oldCompletedMattresses = oldRecord.exists() ? oldRecord.data().completedMattresses || 0 : 0;
+                    let oldProductsSold = oldRecord.exists() ? oldRecord.data().productsSold || 0 : 0;
+                    
+                    // Calculate NET difference between new input and old record
+                    const deltaTailoredCovers = tailoredCovers - oldTailoredCovers;
+                    const deltaProcessorCuts = processorCuts - oldProcessorCuts;
+                    const deltaCompletedMattresses = completedMattresses - oldCompletedMattresses;
+                    const deltaProductsSold = productsSold - oldProductsSold;
+
+                    // Apply the NET difference to the current inventory
+                    
+                    // Covers: Old stock + (New Tailored - Old Tailored) - (New Assembled - Old Assembled)
+                    let netCoversChange = deltaTailoredCovers - deltaCompletedMattresses;
+                    let newTotalCovers = Math.max(0, (current.totalCoversInStock || 0) + netCoversChange);
+
+                    // Foam: Old stock + (New Cuts - Old Cuts) - (New Assembled - Old Assembled)
+                    let netFoamChange = deltaProcessorCuts - deltaCompletedMattresses;
+                    let newStockFoam = Math.max(0, (current.stockFoam || 0) + netFoamChange);
+
+                    // Finished Products: Old stock + (New Assembled - Old Assembled) - (New Sold - Old Sold)
+                    let netFinishedChange = deltaCompletedMattresses - deltaProductsSold;
+                    let newStockFinishedProducts = Math.max(0, (current.stockFinishedProducts || 0) + netFinishedChange);
+
+
+                    transaction.set(inventoryRef, {
+                        totalCoversInStock: newTotalCovers,
+                        stockFoam: newStockFoam,
+                        stockFinishedProducts: newStockFinishedProducts,
+                        coverDesigns: current.coverDesigns || {} // Keep design map unchanged here
+                    });
+
+                    // Update Daily Record (using date as ID)
+                    transaction.set(dailyRef, {
+                        date: date,
+                        tailoredCovers: tailoredCovers,
+                        processorCuts: processorCuts, 
+                        completedMattresses: completedMattresses,
+                        productsSold: productsSold,
+                        timestamp: serverTimestamp()
+                    });
+                });
+
+                document.getElementById('status-message-daily').textContent = `✨ Daily entry for ${date} UPDATED successfully!`;
+                document.getElementById('status-message-daily').classList.remove('hidden', 'text-red-600', 'text-pink-text');
+                document.getElementById('status-message-daily').classList.add('text-green-600');
+                
+                // Reset numeric fields after successful update
+                form.tailoredCovers.value = 0;
+                form.processorCuts.value = 0;
+                form.completedMattresses.value = 0;
+                form.productsSold.value = 0;
+            } catch (error) {
+                console.error("Error submitting daily entry or updating inventory:", error);
+                document.getElementById('status-message-daily').textContent = `Transaction failed: ${error.message}. Check console for details.`;
+                document.getElementById('status-message-daily').classList.remove('hidden', 'text-green-600', 'text-pink-text');
+                document.getElementById('status-message-daily').classList.add('text-red-600');
+            } finally {
+                loadingEl.classList.add('hidden');
+            }
+        };
+        
+        const handleSalaryPayment = async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            const amount = parseFloat(form.paymentAmount.value);
+            const recipient = form.paymentRecipient.value; // NEW FIELD
+            const notes = form.paymentNotes.value;
+
+            if (isNaN(amount) || amount <= 0 || !recipient) {
+                 document.getElementById('status-payment').textContent = "⚠️ Please enter a valid payment amount and select a recipient.";
+                 document.getElementById('status-payment').classList.remove('hidden', 'text-green-600');
+                 document.getElementById('status-payment').classList.add('text-red-600');
+                return;
+            }
+
+            const loadingEl = document.getElementById('loading-payment');
+            loadingEl.classList.remove('hidden');
+
+            try {
+                await addDoc(collection(db, LABOR_PAYMENTS_COLLECTION), {
+                    amount: amount,
+                    recipient: recipient, // SAVE RECIPIENT
+                    notes: notes,
+                    timestamp: serverTimestamp()
+                });
+
+                document.getElementById('status-payment').textContent = `💖 Payment of ${formatPHP(amount)} to ${recipient} logged successfully!`;
+                document.getElementById('status-payment').classList.remove('hidden', 'text-red-600');
+                document.getElementById('status-payment').classList.add('text-green-600');
+                form.reset();
+            } catch (error) {
+                console.error("Error logging salary payment:", error);
+                document.getElementById('status-payment').textContent = `Payment logging failed: ${error.message}. Check console for details.`;
+                document.getElementById('status-payment').classList.remove('hidden', 'text-green-600');
+                document.getElementById('status-payment').classList.add('text-red-600');
+            } finally {
+                loadingEl.classList.add('hidden');
+            }
+        };
+        
+        const handleNewOrder = async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            const clientName = form.clientName.value.trim() || 'Sweet Client';
+            const quantity = parseInt(form.orderQuantity.value || 0);
+            const dueDate = form.orderDueDate.value;
+
+            if (quantity <= 0 || !dueDate) {
+                document.getElementById('status-message-order').textContent = "⚠️ Quantity must be > 0 and Due Date is required.";
+                document.getElementById('status-message-order').classList.remove('hidden', 'text-green-600');
+                document.getElementById('status-message-order').classList.add('text-red-600');
+                return;
+            } else {
+                document.getElementById('status-message-order').classList.add('hidden');
+            }
+
+            const loadingEl = document.getElementById('loading-order');
+            loadingEl.classList.remove('hidden');
+
+            try {
+                await addDoc(collection(db, ORDER_TRACKER_COLLECTION), {
+                    clientName: clientName,
+                    quantity: quantity,
+                    dueDate: dueDate,
+                    status: 'Pending',
+                    timestamp: serverTimestamp()
+                });
+
+                document.getElementById('status-message-order').textContent = `🎉 Order for ${quantity} units logged successfully!`;
+                document.getElementById('status-message-order').classList.remove('hidden', 'text-red-600');
+                document.getElementById('status-message-order').classList.add('text-green-600');
+                form.reset();
+            } catch (error) {
+                console.error("Error logging new order:", error);
+                document.getElementById('status-message-order').textContent = `Order logging failed: ${error.message}. Check console for details.`;
+                document.getElementById('status-message-order').classList.remove('hidden', 'text-green-600');
+                document.getElementById('status-message-order').classList.add('text-red-600');
+            } finally {
+                loadingEl.classList.add('hidden');
+            }
+        };
+        
+        const handleCompleteOrder = async (orderId) => {
+             const confirmBox = document.createElement('div');
+             confirmBox.className = 'fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center p-4 z-50';
+             confirmBox.innerHTML = `
+                 <div class="bg-white p-6 rounded-xl shadow-2xl max-w-sm w-full">
+                     <h3 class="text-xl font-bold mb-3 text-pink-text">🐻 Confirm Order Completion</h3>
+                     <p class="mb-4 text-gray-700">Are you sure you want to mark this sweet order as **Completed**?</p>
+                     <div class="flex justify-end space-x-3">
+                         <button id="cancel-btn" class="px-4 py-2 text-gray-600 border rounded-lg hover:bg-gray-100">Cancel</button>
+                         <button id="confirm-btn" class="px-4 py-2 btn-primary rounded-lg">Confirm Completion</button>
+                     </div>
+                 </div>
+             `;
+             document.body.appendChild(confirmBox);
+
+             document.getElementById('cancel-btn').onclick = () => document.body.removeChild(confirmBox);
+             document.getElementById('confirm-btn').onclick = async () => {
+                 document.body.removeChild(confirmBox);
+                 try {
+                     const orderRef = doc(db, ORDER_TRACKER_COLLECTION, orderId);
+                     await updateDoc(orderRef, {
+                         status: 'Completed',
+                         completionDate: getTodayDate()
+                     });
+                 } catch (error) {
+                     console.error("Error completing order:", error);
+                     document.getElementById('status-message-order').textContent = `Completion failed: ${error.message}`;
+                     document.getElementById('status-message-order').classList.remove('hidden', 'text-green-600');
+                     document.getElementById('status-message-order').classList.add('text-red-600');
+                 }
+             };
+        }
+        
+        const toggleCoverManager = () => {
+            const manager = document.getElementById('cover-manager');
+            manager.classList.toggle('hidden');
+            if (!manager.classList.contains('hidden')) {
+                // Ensure the form shows current design data when opened
+                loadCoverDesignsForManagement();
+            }
+        };
+        
+        const loadCoverDesignsForManagement = () => {
+            onSnapshot(doc(db, INVENTORY_DOC_PATH), (docSnap) => {
+                const inventory = docSnap.exists() ? docSnap.data() : { coverDesigns: {} };
+                const designs = inventory.coverDesigns || {};
+                const list = document.getElementById('current-design-list');
+                list.innerHTML = '';
+                
+                const designKeys = Object.keys(designs).sort();
+
+                if (designKeys.length === 0) {
+                     list.innerHTML = `<p class="text-sm text-gray-500 italic text-center">No designs to manage.</p>`;
+                }
+
+                designKeys.forEach(key => {
+                    const quantity = designs[key];
+                    const designEl = document.createElement('div');
+                    designEl.className = 'flex items-center justify-between p-2 mb-2 bg-bear-light rounded-lg border border-pink-100';
+                    designEl.innerHTML = `
+                        <span class="text-gray-700 font-semibold">${key}</span>
+                        <div class="flex items-center space-x-2">
+                            <input type="number" id="qty-${key.replace(/\s/g, '_')}" value="${quantity}" min="0" 
+                                class="w-16 p-1 text-center border rounded-lg text-sm input-style">
+                            <button onclick="window.updateCoverDesignStock('${key}', document.getElementById('qty-${key.replace(/\s/g, '_')}').value)" 
+                                class="text-xs bg-pink-primary text-gray-800 p-2 rounded-lg hover:bg-pink-300 transition">Update</button>
+                        </div>
+                    `;
+                    list.appendChild(designEl);
+                });
+            }, (error) => console.error("Error fetching cover designs:", error));
+        };
+        
+        const handleNewDesign = async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            const designName = form.designName.value.trim();
+            const initialStock = parseInt(form.initialStock.value || 0);
+            const statusEl = document.getElementById('design-status-message');
+
+            if (!designName || initialStock < 0) {
+                statusEl.textContent = "⚠️ Please enter a valid name and non-negative stock.";
+                statusEl.classList.remove('hidden', 'text-green-600');
+                statusEl.classList.add('text-red-600');
+                return;
+            }
+            
+            const normalizedName = designName.replace(/[^a-zA-Z0-9\s]/g, '').trim();
+
+            try {
+                await runTransaction(db, async (transaction) => {
+                    const inventoryRef = doc(db, INVENTORY_DOC_PATH);
+                    const inventoryDoc = await transaction.get(inventoryRef);
+                    const current = inventoryDoc.exists() ? inventoryDoc.data() : { totalCoversInStock: 0, coverDesigns: {} };
+                    
+                    const newDesigns = { ...(current.coverDesigns || {}), [normalizedName]: initialStock };
+                    
+                    // Calculate the new total covers based on the sum of designs
+                    const newTotalCovers = Object.values(newDesigns).reduce((sum, qty) => sum + qty, 0);
+
+                    transaction.set(inventoryRef, {
+                        ...current,
+                        totalCoversInStock: newTotalCovers,
+                        coverDesigns: newDesigns,
+                    });
+                });
+
+                statusEl.textContent = `🎉 Design '${normalizedName}' added successfully!`;
+                statusEl.classList.remove('hidden', 'text-red-600');
+                statusEl.classList.add('text-green-600');
+                form.reset();
+            } catch (error) {
+                console.error("Error adding new design:", error);
+                statusEl.textContent = `Failed to add design: ${error.message}`;
+                statusEl.classList.remove('hidden', 'text-green-600');
+                statusEl.classList.add('text-red-600');
+            }
+        };
+
+        const updateCoverDesignStock = async (designName, newQuantity) => {
+             const statusEl = document.getElementById('design-status-message');
+             const quantity = parseInt(newQuantity);
+
+             if (isNaN(quantity) || quantity < 0) {
+                 statusEl.textContent = "⚠️ Invalid quantity entered.";
+                 statusEl.classList.remove('hidden', 'text-green-600');
+                 statusEl.classList.add('text-red-600');
+                 return;
+             }
+
+             try {
+                 await runTransaction(db, async (transaction) => {
+                     const inventoryRef = doc(db, INVENTORY_DOC_PATH);
+                     const inventoryDoc = await transaction.get(inventoryRef);
+                     const current = inventoryDoc.exists() ? inventoryDoc.data() : { totalCoversInStock: 0, coverDesigns: {} };
+                     
+                     const oldQuantity = current.coverDesigns[designName] || 0;
+                     const quantityChange = quantity - oldQuantity;
+
+                     const newDesigns = { ...(current.coverDesigns || {}), [designName]: quantity };
+                     
+                     // Update total covers based on the calculated change
+                     const newTotalCovers = (current.totalCoversInStock || 0) + quantityChange;
+                     
+                     transaction.set(inventoryRef, {
+                         ...current,
+                         totalCoversInStock: newTotalCovers,
+                         coverDesigns: newDesigns,
+                     });
+                 });
+                 statusEl.textContent = `✨ Stock for '${designName}' updated!`;
+                 statusEl.classList.remove('hidden', 'text-red-600');
+                 statusEl.classList.add('text-green-600');
+             } catch (error) {
+                 console.error("Error updating design stock:", error);
+                 statusEl.textContent = `Failed to update stock: ${error.message}`;
+                 statusEl.classList.remove('hidden', 'text-green-600');
+                 statusEl.classList.add('text-red-600');
+             }
+        }
+
+        window.onload = initFirebase;
+        window.handleDailyEntry = handleDailyEntry; 
+        window.handleSalaryPayment = handleSalaryPayment;
+        window.handleNewOrder = handleNewOrder; 
+        window.handleCompleteOrder = handleCompleteOrder; 
+        window.toggleCoverManager = toggleCoverManager; // NEW
+        window.handleNewDesign = handleNewDesign; // NEW
+        window.updateCoverDesignStock = updateCoverDesignStock; // NEW
+    </script>
+</head>
+<body class="min-h-screen p-4 md:p-8">
+
+    <!-- Header -->
+    <header class="text-center mb-8">
+        <h1 class="text-5xl font-extrabold pink-text flex justify-center items-center">
+            <span class="text-2xl bear-brown mr-2">🐻</span> Sweet Dreams
+        </h1>
+        <p class="text-xl text-gray-500">Business Production, Salary, & Profit Tracker by Ivirason</p>
+        <p id="user-info" class="text-xs text-gray-400 mt-2"></p>
+    </header>
+
+    <main class="grid grid-cols-1 lg:grid-cols-3 gap-6 max-w-7xl mx-auto">
+
+        <!-- Column 1: Production, Orders, & Inventory (The Production Zone) -->
+        <div class="lg:col-span-1 space-y-6">
+
+            <!-- 1. Production Tracker: Daily Entry -->
+            <div class="bg-white p-6 rounded-xl shadow-lg border-2 border-pink-primary">
+                <h2 class="text-2xl font-bold pink-text card-header flex items-center">
+                    <span class="text-2xl bear-brown mr-2">🐾</span> Daily Production & Sales
+                </h2>
+                <form id="daily-entry-form" onsubmit="window.handleDailyEntry(event)" class="space-y-4">
+                    
+                    <div>
+                        <label for="date" class="block text-sm font-medium text-gray-700">Date</label>
+                        <input type="date" id="date" name="date" required 
+                               class="mt-1 block w-full rounded-lg input-style">
+                    </div>
+
+                    <div class="pt-2 border-t border-blue-accent/50">
+                        <p class="text-sm font-bold text-gray-700 mb-1">Employee Output</p>
+                        <!-- Tailor -->
+                        <label for="tailoredCovers" class="block text-sm font-medium text-gray-700">
+                            Tailor Output (Covers Tailored @ P17)
+                        </label>
+                        <input type="number" id="tailoredCovers" name="tailoredCovers" min="0" value="0"
+                               class="mt-1 block w-full rounded-lg input-style" placeholder="0">
+                        
+                        <!-- Processor -->
+                        <label for="processorCuts" class="block text-sm font-medium text-gray-700 mt-3">
+                            Processor Output (Foam/Cover Cuts @ P15)
+                        </label>
+                        <input type="number" id="processorCuts" name="processorCuts" min="0" value="0"
+                               class="mt-1 block w-full rounded-lg input-style" placeholder="0">
+                    </div>
+                    
+                    <div class="pt-2 border-t border-blue-accent/50">
+                        <p class="text-sm font-bold text-gray-700 mb-1">Final Product Tracking</p>
+                        <!-- Completed Mattresses Assembled -->
+                        <label for="completedMattresses" class="block text-sm font-medium text-gray-700">
+                            Completed Mattresses Assembled
+                        </label>
+                        <input type="number" id="completedMattresses" name="completedMattresses" min="0" value="0"
+                               class="mt-1 block w-full rounded-lg input-style" placeholder="0">
+
+                        <!-- Sales -->
+                        <label for="productsSold" class="block text-sm font-medium text-gray-700 mt-3">
+                            Products Sold (Units @ P220.00/unit)
+                        </label>
+                        <input type="number" id="productsSold" name="productsSold" min="0" value="0"
+                               class="mt-1 block w-full rounded-lg input-style" placeholder="0">
+                    </div>
+
+                    <p id="status-message-daily" class="text-sm font-medium hidden pt-2"></p>
+
+                    <button type="submit" class="w-full btn-primary py-3 rounded-lg font-semibold text-lg shadow-md hover:shadow-xl">
+                        Log Daily Sweetness
+                    </button>
+                    <p id="loading-entry" class="text-center text-sm text-gray-500 hidden mt-2">Saving sweet data...</p>
+                </form>
+            </div>
+            
+            <!-- 2. Order Tracker -->
+            <div class="blue-accent p-6 rounded-xl shadow-lg border-2 border-blue-accent">
+                <h2 class="text-2xl font-bold text-gray-800 card-header flex items-center">
+                    <span class="text-2xl text-pink-text mr-2">💖</span> Order Tracker
+                </h2>
+                
+                <div class="bg-white p-3 rounded-lg text-center mb-4 border border-red-300">
+                    <p class="text-sm text-gray-500">Total Pending Units</p>
+                    <p id="total-pending-demand" class="text-3xl font-extrabold text-red-600">0</p>
+                </div>
+                
+                <form onsubmit="window.handleNewOrder(event)" class="space-y-3 mb-6 border-b border-gray-400 pb-4">
+                    <h3 class="font-semibold text-gray-700">Log New Order</h3>
+                    <div>
+                        <input type="text" id="clientName" name="clientName" 
+                               class="mt-1 block w-full rounded-lg input-style" placeholder="Client Name (Optional)">
+                    </div>
+                    <div class="flex space-x-2">
+                        <input type="number" id="orderQuantity" name="orderQuantity" min="1" required
+                               class="flex-1 rounded-lg input-style" placeholder="Units (Qty)">
+                        <input type="date" id="orderDueDate" name="orderDueDate" required
+                               class="flex-1 rounded-lg input-style">
+                    </div>
+                    
+                    <p id="status-message-order" class="text-sm font-medium hidden pt-2"></p>
+
+                    <button type="submit" class="w-full btn-primary py-3 rounded-lg font-semibold shadow-md">
+                        Log Order
+                    </button>
+                    <p id="loading-order" class="text-center text-sm text-gray-500 hidden mt-2">Logging order...</p>
+                </form>
+                
+                <!-- Order List -->
+                <h3 class="text-xl font-bold mb-3 text-gray-800">Order List</h3>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-blue-300">
+                        <thead class="bg-white/50 text-gray-700">
+                            <tr>
+                                <th class="p-2 text-left text-sm font-semibold uppercase">Client</th>
+                                <th class="p-2 text-center text-sm font-semibold uppercase">Qty</th>
+                                <th class="p-2 text-center text-sm font-semibold uppercase">Due Date</th>
+                                <th class="p-2 text-center text-sm font-semibold uppercase">Status</th>
+                                <th class="p-2 text-center text-sm font-semibold uppercase">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="orders-body" class="divide-y divide-blue-100">
+                            <tr><td colspan="5" class="text-center py-4 text-gray-500">Loading orders...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+
+            <!-- 3. Inventory Tracker -->
+            <div class="pink-primary p-6 rounded-xl shadow-lg border-2 border-pink-primary">
+                <h2 class="text-2xl font-bold text-gray-800 card-header flex items-center">
+                    <span class="text-2xl bear-brown mr-2">🍯</span> Sweet Ingredients & Product Readiness
+                </h2>
+                <p class="text-sm text-gray-700 mb-4">Current stock levels based on input. Finished Mattresses are assembled from Covers and Cuts.</p>
+                <div class="space-y-3">
+                    <div class="flex justify-between items-center text-lg bg-white/70 p-3 rounded-lg shadow-sm">
+                        <span>**Total Tailored Covers Stock:**</span>
+                        <span id="stock-covers" class="font-bold blue-dark-text">0</span>
+                    </div>
+                    
+                    <!-- NEW: Detailed Cover Stock Breakdown -->
+                    <div class="border-t border-pink-300 pt-3">
+                        <h4 class="text-sm font-semibold text-gray-700 mb-2 flex items-center justify-between">
+                            Cover Designs Detail <span class="pink-bear">🧸</span>
+                            <button onclick="window.toggleCoverManager()" class="text-xs bg-white text-gray-800 px-3 py-1 rounded-full border border-pink-text hover:bg-pink-100 transition">
+                                Manage Designs
+                            </button>
+                        </h4>
+                        <div id="cover-designs-detail" class="space-y-1">
+                            <!-- Detailed designs go here -->
+                        </div>
+                    </div>
+                    <!-- END NEW DETAIL -->
+
+                    <div class="flex justify-between items-center text-lg bg-white/70 p-3 rounded-lg shadow-sm">
+                        <span>Foam/Cover Cut Stock:</span>
+                        <span id="stock-foam" class="font-bold blue-dark-text">0</span>
+                    </div>
+                    <div class="flex justify-between items-center text-lg bg-white/70 p-3 rounded-lg shadow-sm border-t border-pink-300 mt-4 pt-3">
+                        <span>**Finished Products Stock:**</span>
+                        <span id="stock-products" class="font-bold blue-dark-text text-xl">0</span>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- NEW: Cover Design Manager Section (Initially Hidden) -->
+            <div id="cover-manager" class="blue-accent p-6 rounded-xl shadow-lg border-2 border-blue-accent hidden">
+                <h3 class="text-2xl font-bold text-gray-800 card-header flex items-center">
+                    <span class="text-2xl pink-bear mr-2">💖</span> Cover Design Manager
+                </h3>
+                <p id="design-status-message" class="text-sm font-medium hidden pt-2 mb-4"></p>
+
+                <!-- Add New Design -->
+                <h4 class="font-semibold text-gray-700 mb-2">Add New Design Type</h4>
+                <form onsubmit="window.handleNewDesign(event)" class="space-y-3 mb-6 border-b border-gray-400 pb-4">
+                    <input type="text" name="designName" required placeholder="e.g., Blue Bears Design"
+                           class="mt-1 block w-full rounded-lg input-style">
+                    <input type="number" name="initialStock" min="0" value="0" required placeholder="Initial Stock Count"
+                           class="mt-1 block w-full rounded-lg input-style">
+                    <button type="submit" class="w-full btn-primary py-2 rounded-lg font-semibold text-sm">Add Design</button>
+                </form>
+
+                <!-- Adjust Existing Stock -->
+                <h4 class="font-semibold text-gray-700 mb-3">Adjust Existing Stock Levels</h4>
+                <div id="current-design-list" class="space-y-3">
+                    <!-- Dynamic design inputs loaded here -->
+                    <p class="text-sm text-center text-gray-500">Loading designs...</p>
+                </div>
+            </div>
+            <!-- END NEW MANAGER SECTION -->
+        </div>
+
+        <!-- Column 2: Salary Tracker (Clearly Separated and Detailed) -->
+        <div class="lg:col-span-1 space-y-6">
+            
+            <!-- Salary Tracker Overview -->
+            <div class="bg-white p-6 rounded-xl shadow-lg border-2 border-blue-accent">
+                <h2 class="text-2xl font-bold blue-dark-text card-header flex items-center">
+                    <span class="text-2xl pink-bear mr-2">🧸</span> Employee Salary Tracker
+                </h2>
+                
+                <h3 class="text-xl font-bold text-gray-800 mb-3 border-b border-pink-100 pb-2">Individual Salary Status</h3>
+                
+                <!-- Tailor Status (Individual Payout) -->
+                <div class="bg-pink-100 p-4 rounded-xl shadow-md mb-4 border border-pink-text">
+                    <p class="font-bold text-lg pink-text">Tailor Status (P17/cover)</p>
+                    <div class="flex justify-between text-sm mt-1">
+                        <span>Liability Incurred:</span>
+                        <span id="tailor-incurred" class="font-medium text-red-600">P0.00</span>
+                    </div>
+                    <div class="flex justify-between text-sm">
+                        <span>Total Paid Out:</span>
+                        <span id="tailor-paid" class="font-medium text-green-600">P0.00</span>
+                    </div>
+                    <div class="flex justify-between font-extrabold mt-2">
+                        <span>PENDING PAYOUT:</span>
+                        <span id="tailor-outstanding" class="text-lg text-red-700">P0.00</span>
+                    </div>
+                </div>
+
+                <!-- Processor Status (Individual Payout) -->
+                <div class="bg-blue-accent/50 p-4 rounded-xl shadow-md mb-6 border border-blue-dark-text">
+                    <p class="font-bold text-lg blue-dark-text">Processor Status (P15/cut)</p>
+                    <div class="flex justify-between text-sm mt-1">
+                        <span>Liability Incurred:</span>
+                        <span id="processor-incurred" class="font-medium text-red-600">P0.00</span>
+                    </div>
+                    <div class="flex justify-between text-sm">
+                        <span>Total Paid Out:</span>
+                        <span id="processor-paid" class="font-medium text-green-600">P0.00</span>
+                    </div>
+                    <div class="flex justify-between font-extrabold mt-2">
+                        <span>PENDING PAYOUT:</span>
+                        <span id="processor-outstanding" class="text-lg text-red-700">P0.00</span>
+                    </div>
+                </div>
+
+                <div class="blue-accent p-5 rounded-lg shadow-inner text-center">
+                    <p class="text-lg font-semibold text-gray-800">Total Company Liability Remaining</p>
+                    <p id="labor-outstanding" class="text-4xl font-extrabold text-red-500">P0.00</p>
+                </div>
+
+                <!-- Log Payment Form -->
+                <h3 class="text-xl font-bold mt-6 mb-3 text-gray-800 border-b border-gray-200 pb-2">Log Salary Payment</h3>
+                <form onsubmit="window.handleSalaryPayment(event)" class="space-y-3">
+                    <div>
+                        <label for="paymentRecipient" class="block text-sm font-medium text-gray-700">Payment Recipient</label>
+                        <select id="paymentRecipient" name="paymentRecipient" required
+                               class="mt-1 block w-full rounded-lg input-style">
+                            <option value="General">General Labor (Split Proportionally)</option>
+                            <option value="Tailor">Tailor</option>
+                            <option value="Processor">Processor</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="paymentAmount" class="block text-sm font-medium text-gray-700">Amount Paid</label>
+                        <input type="number" id="paymentAmount" name="paymentAmount" min="1" required
+                               class="mt-1 block w-full rounded-lg input-style" placeholder="e.g., 5000">
+                    </div>
+                    <div>
+                        <label for="paymentNotes" class="block text-sm font-medium text-gray-700">Notes (e.g., Weekly Sunday Pay)</label>
+                        <input type="text" id="paymentNotes" name="paymentNotes"
+                               class="mt-1 block w-full rounded-lg input-style">
+                    </div>
+                    <p id="status-payment" class="text-sm font-medium hidden pt-2"></p>
+                    <button type="submit" class="w-full btn-secondary py-3 rounded-lg font-semibold text-lg shadow-md hover:shadow-xl">
+                        Log Payment
+                    </button>
+                    <p id="loading-payment" class="text-center text-sm text-gray-500 hidden mt-2">Logging payment...</p>
+                </form>
+            </div>
+            
+            <!-- Salary Payment History -->
+            <div class="bg-white p-6 rounded-xl shadow-lg border-2 border-pink-primary">
+                <h3 class="text-xl font-bold mb-4 pink-text">Payment History Log</h3>
+                <table class="min-w-full divide-y divide-pink-300">
+                    <thead class="blue-accent/50 text-gray-700">
+                        <tr>
+                            <th class="p-2 text-left text-sm font-semibold uppercase">Date Logged</th>
+                            <th class="p-right text-sm font-semibold uppercase">Amount</th>
+                            <th class="p-left text-sm font-semibold uppercase">Recipient & Notes</th>
+                        </tr>
+                    </thead>
+                    <tbody id="payments-body" class="divide-y divide-blue-100">
+                        <!-- History rows will be populated here by JavaScript -->
+                        <tr><td colspan="3" class="text-center py-4 text-gray-500">Loading payments...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+        </div>
+
+        <!-- Column 3: Profit Tracker (Owners) -->
+        <div class="lg:col-span-1 space-y-6">
+             <div class="blue-accent p-6 rounded-xl shadow-lg border-2 border-blue-accent">
+                <h2 class="text-3xl font-bold text-gray-800 card-header flex items-center">
+                    <span class="text-2xl text-pink-text mr-2">⭐</span> Owner Profit Dashboard
+                </h2>
+
+                <div class="bg-pink-100 p-4 rounded-lg shadow-sm mb-4">
+                    <p class="text-sm text-gray-500">Total Revenue</p>
+                    <p id="total-revenue" class="text-2xl font-bold text-green-600">P0.00</p>
+                </div>
+                <div class="bg-pink-100 p-4 rounded-lg shadow-sm mb-4">
+                    <p class="text-sm text-gray-500">Total Material Cost (P127.79/pc)</p>
+                    <p id="total-cogs" class="text-2xl font-bold text-red-600">P0.00</p>
+                </div>
+                
+                <div class="pink-primary p-5 rounded-lg shadow-inner text-center">
+                    <p class="text-xl font-semibold text-gray-800">NET PROFIT (After all costs)</p>
+                    <p id="net-profit" class="text-4xl font-extrabold blue-dark-text">P0.00</p>
+                </div>
+
+                <!-- Owner Shares -->
+                <h3 class="text-xl font-bold mt-6 mb-3 text-gray-800">Owner Share Breakdown</h3>
+                <div id="owner-shares" class="bg-white p-4 rounded-lg shadow-sm border border-pink-100">
+                    <!-- Shares rendered here by JavaScript -->
+                    <p class="text-center text-gray-500">Calculated after profit is determined.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Full Width: Daily History Table -->
+        <div class="lg:col-span-3">
+            <div class="bg-white p-6 rounded-xl shadow-lg border-2 border-pink-primary overflow-x-auto">
+                <h2 class="text-2xl font-bold mb-4 pink-text flex items-center">
+                    <span class="text-2xl bear-brown mr-2">📝</span> Daily Production History
+                </h2>
+                <p class="text-sm text-gray-500 mb-4">Re-entering data for the same date will **update** the record.</p>
+                <table class="min-w-full divide-y divide-pink-300">
+                    <thead class="pink-primary/50 text-gray-700">
+                        <tr>
+                            <th class="p-2 text-left text-sm font-semibold uppercase">Date</th>
+                            <th class="p-2 text-center text-sm font-semibold uppercase">Covers Tailored</th>
+                            <th class="p-2 text-center text-sm font-semibold uppercase">Foam/Cover Cuts</th>
+                            <th class="p-2 text-center text-sm font-semibold uppercase">Mats. Assembled</th>
+                            <th class="p-2 text-center text-sm font-semibold uppercase">Units Sold</th>
+                            <th class="p-2 text-right text-sm font-semibold uppercase">Revenue</th>
+                            <th class="p-2 text-right text-sm font-semibold uppercase">Total Labor Incurred</th>
+                            <th class="p-2 text-center text-sm font-semibold uppercase">Action</th> <!-- NEW ACTION COLUMN -->
+                        </tr>
+                    </thead>
+                    <tbody id="history-body" class="divide-y divide-blue-100">
+                        <!-- History rows will be populated here by JavaScript -->
+                        <tr><td colspan="8" class="text-center py-4 text-gray-500">Loading daily records...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+    </main>
+</body>
+</html>
